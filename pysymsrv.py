@@ -5,6 +5,8 @@ import symstore
 
 _logger = logging.getLogger(__name__)
 
+STORE_FOLDER = "./symbols"
+
 def fetch_page(url):
     """Fetchs a the contents at a URL as a string."""
     _logger.info("Fetching %r...", url)
@@ -30,11 +32,13 @@ def try_download_file(source_url, destination_filename, already_downloaded_files
         download_file(source_url, destination_filename)
         already_downloaded_files.add(source_url)
     except urllib.error.HTTPError as err:
-        _logger.info("Failed to download: %r", source_url)
-        
-        if err.code == 404:
-            already_downloaded_files.add(source_url) # Mark file-not-found as downloaded.
-        pass # Just keep going.
+        # Don't record 404s. A missing file may still be published later.
+        _logger.info("Failed to download: %r (%s)", source_url, err)
+
+
+def get_links(url):
+    """Returns the names of the files and folders linked to by a directory listing."""
+    return {link.rstrip("/") for link in re.findall(r"<a\s+href=\"([^\"]+)\"", fetch_page(url))}
 
 
 def get_available_python_versions(root):
@@ -58,6 +62,18 @@ def save_downloaded_files_list(files, filename="downloaded.json"):
     filelist.sort()
     with open(filename, "w") as fp:
         json.dump(list(filelist), fp, indent=0)
+
+
+def forget_unstored_versions(files, root, product, store_path):
+    """Drops the archives of any version that never made it into the symbol store, so they get retried.
+
+    404s used to be recorded as downloaded. A release's folder appears with its first alpha, so the
+    final release's archives were marked as downloaded long before they existed.
+    """
+    transactions = symstore.Store(store_path).transactions.items()
+    stored_versions = {transaction.version for _, transaction in transactions if transaction.product == product}
+    return {url for url in files
+            if not url.startswith(root) or url[len(root):].split("/")[0] in stored_versions}
 
 
 def download_pdbs_for_version(root, version, target_dir, already_downloaded_files):
@@ -89,7 +105,14 @@ def download_pdbs_for_version(root, version, target_dir, already_downloaded_file
         "arm64/test_pdb.msi", # Python 3.x
     ]
     
+    # Most versions lack most of these, and misses aren't remembered between runs.
+    # Checking the listing first avoids thousands of requests that would only 404.
+    available = get_links(base_url)
+    
     for archive in archives:
+        if archive.split("/")[0] not in available:
+            continue
+        
         source_url = urllib.parse.urljoin(base_url, archive)
         destination_filename = os.path.join(target_dir, archive)
         try_download_file(source_url, destination_filename, already_downloaded_files)
@@ -142,10 +165,9 @@ def store_pdbs_in_directory(pdb_path, store_path, product, version):
     
 def fetch_and_store_pdbs_for_version(root, product, version, already_downloaded_files):
     temp_folder = version + "-temp/"
-    store_folder = "./symbols"
     download_pdbs_for_version(root, version, temp_folder, already_downloaded_files)
     extract_archives_in_direcory(temp_folder)
-    store_pdbs_in_directory(temp_folder, store_folder, product, version)
+    store_pdbs_in_directory(temp_folder, STORE_FOLDER, product, version)
     shutil.rmtree(temp_folder)
 
 
@@ -165,7 +187,6 @@ def get_old_stackless_pdb_file_list(root):
 def fetch_and_store_old_stackless_pdbs(root, already_downloaded_files):
     archives = get_old_stackless_pdb_file_list(root)
     
-    store_folder = "./symbols"    
     for archive in archives:
         temp_folder = archive + "-temp/"
         if not os.path.exists(temp_folder):
@@ -175,7 +196,7 @@ def fetch_and_store_old_stackless_pdbs(root, already_downloaded_files):
         destination_filename = os.path.join(temp_folder, archive)
         try_download_file(source_url, destination_filename, already_downloaded_files)
         extract_archives_in_direcory(temp_folder)
-        store_pdbs_in_directory(temp_folder, store_folder, "StacklessPython", archive)
+        store_pdbs_in_directory(temp_folder, STORE_FOLDER, "StacklessPython", archive)
         shutil.rmtree(temp_folder)
     
     
@@ -186,7 +207,9 @@ if __name__ == "__main__":
     _logger.info("Files already downloaded: %r", already_downloaded_files)
     
     # Download official Python symbols.
-    download_pdbs_at_root("https://www.python.org/ftp/python/", "CPython", already_downloaded_files)
+    cpython_root = "https://www.python.org/ftp/python/"
+    already_downloaded_files = forget_unstored_versions(already_downloaded_files, cpython_root, "CPython", STORE_FOLDER)
+    download_pdbs_at_root(cpython_root, "CPython", already_downloaded_files)
     
     #Download Stackless Python symbols. (3.5+)
     download_pdbs_at_root("http://www.stackless.com/binaries/MSI/", "StacklessPython", already_downloaded_files)
