@@ -65,6 +65,15 @@ class PySymSrvTest(unittest.TestCase):
         self.assertTrue(any(path.startswith("3.15.0/amd64/") for path in site.requests))
         self.assertFalse(any(path.startswith(("3.15.0/win32/", "3.15.0/arm64/")) for path in site.requests))
 
+    def test_every_installer_symbol_archive_is_downloaded(self):
+        # The names python.org uses in each architecture's folder.
+        names = ["core_pdb.msi", "exe_pdb.msi", "lib_pdb.msi", "tcltk_pdb.msi", "test_pdb.msi"]
+        archives = [f"3.15.0/{arch}/{name}" for arch in ("win32", "amd64", "arm64") for name in names]
+        self.serve({"3.15.0/": listing("win32/", "amd64/", "arm64/"), **{archive: b"msi" for archive in archives}})
+        downloaded = set()
+        self.download("3.15.0", downloaded)
+        self.assertEqual(downloaded, {ROOT + archive for archive in archives})
+
     def test_unstored_versions_are_forgotten(self):
         store_path = os.path.join(self.temp, "symbols")
         os.makedirs(os.path.join(store_path, "000Admin"))

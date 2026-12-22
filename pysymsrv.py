@@ -91,17 +91,17 @@ def download_pdbs_for_version(root, version, target_dir, already_downloaded_file
         "win32/core_pdb.msi", # Python 3.x
         "win32/exe_pdb.msi", # Python 3.x
         "win32/lib_pdb.msi", # Python 3.x
-        "win32/tkltk_pdb.msi", # Python 3.x
+        "win32/tcltk_pdb.msi", # Python 3.x
         "win32/test_pdb.msi", # Python 3.x
         "amd64/core_pdb.msi", # Python 3.x
         "amd64/exe_pdb.msi", # Python 3.x
         "amd64/lib_pdb.msi", # Python 3.x
-        "amd64/tkltk_pdb.msi", # Python 3.x
+        "amd64/tcltk_pdb.msi", # Python 3.x
         "amd64/test_pdb.msi", # Python 3.x
         "arm64/core_pdb.msi", # Python 3.x
         "arm64/exe_pdb.msi", # Python 3.x
         "arm64/lib_pdb.msi", # Python 3.x
-        "arm64/tkltk_pdb.msi", # Python 3.x
+        "arm64/tcltk_pdb.msi", # Python 3.x
         "arm64/test_pdb.msi", # Python 3.x
     ]
     
