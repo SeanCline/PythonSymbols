@@ -93,16 +93,19 @@ def download_pdbs_for_version(root, version, target_dir, already_downloaded_file
         "win32/lib_pdb.msi", # Python 3.x
         "win32/tcltk_pdb.msi", # Python 3.x
         "win32/test_pdb.msi", # Python 3.x
+        "win32/freethreaded_pdb.msi", # Python 3.13+
         "amd64/core_pdb.msi", # Python 3.x
         "amd64/exe_pdb.msi", # Python 3.x
         "amd64/lib_pdb.msi", # Python 3.x
         "amd64/tcltk_pdb.msi", # Python 3.x
         "amd64/test_pdb.msi", # Python 3.x
+        "amd64/freethreaded_pdb.msi", # Python 3.13+
         "arm64/core_pdb.msi", # Python 3.x
         "arm64/exe_pdb.msi", # Python 3.x
         "arm64/lib_pdb.msi", # Python 3.x
         "arm64/tcltk_pdb.msi", # Python 3.x
         "arm64/test_pdb.msi", # Python 3.x
+        "arm64/freethreaded_pdb.msi", # Python 3.13+
     ]
     
     # Most versions lack most of these, and misses aren't remembered between runs.

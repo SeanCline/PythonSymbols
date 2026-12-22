@@ -67,7 +67,8 @@ class PySymSrvTest(unittest.TestCase):
 
     def test_every_installer_symbol_archive_is_downloaded(self):
         # The names python.org uses in each architecture's folder.
-        names = ["core_pdb.msi", "exe_pdb.msi", "lib_pdb.msi", "tcltk_pdb.msi", "test_pdb.msi"]
+        names = ["core_pdb.msi", "exe_pdb.msi", "lib_pdb.msi", "tcltk_pdb.msi", "test_pdb.msi",
+                 "freethreaded_pdb.msi"]
         archives = [f"3.15.0/{arch}/{name}" for arch in ("win32", "amd64", "arm64") for name in names]
         self.serve({"3.15.0/": listing("win32/", "amd64/", "arm64/"), **{archive: b"msi" for archive in archives}})
         downloaded = set()
