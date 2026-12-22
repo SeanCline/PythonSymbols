@@ -179,6 +179,17 @@ def extract_archive(archive_filename):
     return exit_code in (0, 1) # 7z uses 1 for non-fatal warnings.
 
 
+def get_symbol_name(pdb_filename):
+    """Returns the name that debuggers will look up the provided pdb by."""
+    # Python renames some pdbs after linking them, like the free-threaded python.pdb to python3.15t.pdb.
+    # The binaries still refer to the original name, which the linker also recorded in the pdb.
+    with open(pdb_filename, "rb") as fp:
+        names = set(re.findall(rb"(?i)\\link\.exe\0pdb\0([^\0]+)\0", fp.read()))
+    if len(names) != 1:
+        return os.path.basename(pdb_filename)
+    return names.pop().decode("utf-8", "replace").split("\\")[-1]
+
+
 def store_pdbs_in_directory(pdb_path, store_path, product, version):
     """Recursively adds all of the pdb files in a provided directory to the symbols store."""
     sym_store = symstore.Store(store_path)
@@ -192,6 +203,12 @@ def store_pdbs_in_directory(pdb_path, store_path, product, version):
             
             # Add PDB files
             if file_path.endswith(".pdb"):
+                name = get_symbol_name(file_path)
+                if name != file:
+                    # Debuggers also need the name inside the compressed file to match, so rename the file itself.
+                    renamed_path = os.path.join(file_path + ".renamed", name)
+                    os.makedirs(os.path.dirname(renamed_path))
+                    file_path = shutil.move(file_path, renamed_path)
                 entry = transaction.new_entry(file_path, compress=True)
                 transaction.add_entry(entry)
                 num_files_stored += 1

@@ -96,6 +96,36 @@ class PySymSrvTest(unittest.TestCase):
             pysymsrv.fetch_and_store_pdbs_for_version(ROOT, "CPython", version, downloaded)
         return stored
 
+    def store(self, files, compress=None):
+        """Stores the provided {filename: content} with symstore. Returns the names and paths that were stored."""
+        self.enter_temp_dir()
+        os.makedirs("pdbs")
+        for name, content in files.items():
+            with open(os.path.join("pdbs", name), "wb") as fp:
+                fp.write(content)
+
+        def fake_compress(source, destination):
+            # Debuggers need the name inside the compressed file, which comes from the source, to match.
+            self.assertEqual(os.path.basename(source)[:-1] + "_", os.path.basename(destination))
+            with open(destination, "wb") as fp:
+                fp.write(b"MSCF" + bytes(4) + (12).to_bytes(4, "little"))
+
+        with mock.patch("symstore.symstore._file_hash", return_value="ABC1"), \
+                mock.patch("symstore.cab.compress", compress or fake_compress):
+            pysymsrv.store_pdbs_in_directory("pdbs", "symbols", "CPython", "3.15.0")
+        with open("symbols/000Admin/0000000001") as fp:
+            indexed = [line.split(",")[0].strip('"') for line in fp]
+        stored = [os.path.relpath(os.path.join(root, file), "symbols").replace(os.sep, "/")
+                  for root, _, files in os.walk("symbols") for file in files if file.endswith("_")]
+        return sorted(indexed), sorted(stored)
+
+    def test_symbols_are_stored_under_the_name_the_linker_gave_them(self):
+        compiler = b"\0exe\0C:\\VC\\cl.exe\0pdb\0D:\\obj\\vc90.pdb\0"
+        linker = b"\0exe\0C:\\VC\\link.exe\0pdb\0D:\\obj\\python.pdb\0cmd\0"
+        indexed, stored = self.store({"python3.15t.pdb": compiler + linker, "_ssl.pdb": compiler})
+        self.assertEqual(indexed, ["_ssl.pdb\\ABC1", "python.pdb\\ABC1"])
+        self.assertEqual(stored, ["_ssl.pdb/ABC1/_ssl.pd_", "python.pdb/ABC1/python.pd_"])
+
     def test_failed_extractions_are_retried_and_not_stored(self):
         names = ["core_pdb.msi", "exe_pdb.msi", "lib_pdb.msi"]
         self.serve({"3.15.0/": listing("amd64/"), **{"3.15.0/amd64/" + name: b"msi" for name in names}})
