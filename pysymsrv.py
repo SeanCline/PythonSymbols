@@ -1,24 +1,46 @@
 """Downloads all Python symbols and checks them into a symbol server."""
 
-import sys, os, datetime, subprocess, logging, shutil, re, urllib.request, urllib.parse, json
+import sys, os, datetime, subprocess, logging, shutil, re, urllib.request, urllib.parse, urllib.error, json, time, http.client, ssl
 import symstore
 
 _logger = logging.getLogger(__name__)
 
 STORE_FOLDER = "./symbols"
+TIMEOUT_SECONDS = 60
+MAX_ATTEMPTS = 3
+
+# urllib only wraps errors from connecting. Ones raised while reading a response come through as-is.
+NETWORK_ERRORS = (urllib.error.URLError, http.client.HTTPException, ConnectionError, TimeoutError, ssl.SSLError)
+
+def retry(operation):
+    """Calls the provided function, retrying if it fails in a way that's likely to be temporary."""
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        try:
+            return operation()
+        except NETWORK_ERRORS as err:
+            is_permanent = isinstance(err, urllib.error.HTTPError) and err.code < 500 and err.code != 429
+            if is_permanent or attempt == MAX_ATTEMPTS:
+                raise
+            _logger.info("Attempt %d failed (%s). Retrying...", attempt, err)
+            time.sleep(5 * attempt)
+
 
 def fetch_page(url):
     """Fetchs a the contents at a URL as a string."""
     _logger.info("Fetching %r...", url)
-    with urllib.request.urlopen(url) as resp:
-        return resp.read().decode(resp.headers.get_content_charset("utf-8"))
+    def fetch():
+        with urllib.request.urlopen(url, timeout=TIMEOUT_SECONDS) as resp:
+            return resp.read().decode(resp.headers.get_content_charset("utf-8"))
+    return retry(fetch)
 
 
 def download_file(source_url, destination_filename):
     """Downloads a file at the provided url, to the destination on disk."""
     _logger.info("Downloading %r to %r...", source_url, destination_filename)
-    with urllib.request.urlopen(source_url) as resp, open(destination_filename, 'wb') as destination_file:
-        shutil.copyfileobj(resp, destination_file)
+    def download():
+        with urllib.request.urlopen(source_url, timeout=TIMEOUT_SECONDS) as resp, open(destination_filename, 'wb') as destination_file:
+            shutil.copyfileobj(resp, destination_file)
+    retry(download)
 
 
 def warn(message):
@@ -39,9 +61,12 @@ def try_download_file(source_url, destination_filename, already_downloaded_files
     try:
         download_file(source_url, destination_filename)
         return True
-    except urllib.error.HTTPError as err:
-        # Don't record 404s. A missing file may still be published later.
-        _logger.info("Failed to download: %r (%s)", source_url, err)
+    except NETWORK_ERRORS as err:
+        if isinstance(err, urllib.error.HTTPError) and err.code == 404:
+            # Don't record 404s. A missing file may still be published later.
+            _logger.info("Not found: %r", source_url)
+        else:
+            warn(f"Failed to download {source_url} ({err})")
         return False
 
 
@@ -119,7 +144,11 @@ def download_pdbs_for_version(root, version, target_dir, already_downloaded_file
     
     # Most versions lack most of these, and misses aren't remembered between runs.
     # Checking the listing first avoids thousands of requests that would only 404.
-    available = get_links(base_url)
+    try:
+        available = get_links(base_url)
+    except NETWORK_ERRORS as err:
+        warn(f"Failed to list {base_url} ({err})")
+        return {}
     
     downloads = {}
     for archive in archives:
@@ -195,6 +224,8 @@ def download_pdbs_at_root(root, product, already_downloaded_files):
 
     for version in available_versions:
         fetch_and_store_pdbs_for_version(root, product, version, already_downloaded_files)
+        # Save as we go so that an interrupted run doesn't have to start over.
+        save_downloaded_files_list(already_downloaded_files)
 
 
 if __name__ == "__main__":
@@ -207,5 +238,3 @@ if __name__ == "__main__":
     cpython_root = "https://www.python.org/ftp/python/"
     already_downloaded_files = forget_unstored_versions(already_downloaded_files, cpython_root, "CPython", STORE_FOLDER)
     download_pdbs_at_root(cpython_root, "CPython", already_downloaded_files)
-    
-    save_downloaded_files_list(already_downloaded_files)

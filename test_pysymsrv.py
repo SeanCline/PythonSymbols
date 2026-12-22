@@ -1,6 +1,6 @@
 """Tests for pysymsrv. Run with: python -m unittest"""
 
-import io, os, tempfile, unittest, urllib.error
+import io, json, os, tempfile, unittest, urllib.error
 from unittest import mock
 
 import pysymsrv
@@ -38,6 +38,9 @@ class PySymSrvTest(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.temp = temp.name
+        patcher = mock.patch("time.sleep")
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def serve(self, files):
         site = FakeSite(files)
@@ -76,11 +79,14 @@ class PySymSrvTest(unittest.TestCase):
         self.download("3.15.0", downloaded)
         self.assertEqual(downloaded, {ROOT + archive for archive in archives})
 
-    def fetch_and_store(self, version, downloaded, extract):
-        """Runs the whole pipeline for a version. Returns the files that would have been stored."""
+    def enter_temp_dir(self):
         previous_dir = os.getcwd()
         os.chdir(self.temp)
         self.addCleanup(os.chdir, previous_dir)
+
+    def fetch_and_store(self, version, downloaded, extract):
+        """Runs the whole pipeline for a version. Returns the files that would have been stored."""
+        self.enter_temp_dir()
         stored = []
 
         def store(path, *args):
@@ -103,6 +109,30 @@ class PySymSrvTest(unittest.TestCase):
         stored = self.fetch_and_store("3.15.0", downloaded, extract)
         self.assertEqual(stored, ["exe_pdb.pdb"])
         self.assertEqual(downloaded, {ROOT + "3.15.0/amd64/exe_pdb.msi"})
+
+    def test_temporary_failures_are_retried(self):
+        attempts = mock.Mock(side_effect=[ConnectionResetError(), urllib.error.HTTPError(ROOT, 503, "Busy", {}, None), "page"])
+        self.assertEqual(pysymsrv.retry(attempts), "page")
+
+    def test_missing_files_are_not_retried(self):
+        site = self.serve({})
+        with self.assertRaises(urllib.error.HTTPError):
+            pysymsrv.fetch_page(ROOT + "missing")
+        self.assertEqual(len(site.requests), 1)
+
+    def test_network_failures_only_affect_their_own_archive_or_version(self):
+        self.enter_temp_dir()
+        self.serve({
+            "": listing("3.14.0/", "3.15.0/"),
+            "3.14.0/": TimeoutError("timed out"),
+            "3.15.0/": listing("amd64/"),
+            "3.15.0/amd64/core_pdb.msi": ConnectionResetError("reset"),
+            "3.15.0/amd64/exe_pdb.msi": b"msi",
+        })
+        with mock.patch("subprocess.call", return_value=0):
+            pysymsrv.download_pdbs_at_root(ROOT, "CPython", set())
+        with open("downloaded.json") as fp:
+            self.assertEqual(json.load(fp), [ROOT + "3.15.0/amd64/exe_pdb.msi"])
 
     def test_unstored_versions_are_forgotten(self):
         store_path = os.path.join(self.temp, "symbols")
