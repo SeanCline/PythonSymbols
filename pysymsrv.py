@@ -21,19 +21,28 @@ def download_file(source_url, destination_filename):
         shutil.copyfileobj(resp, destination_file)
 
 
+def warn(message):
+    """Logs a problem that gets retried on the next run."""
+    _logger.warning(message)
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        # The run still succeeds, so without an annotation nobody would notice.
+        print("::warning::" + message, flush=True)
+
+
 def try_download_file(source_url, destination_filename, already_downloaded_files):
-    """Downloads a file at the provided url and adds it to the set of downloaded archives if it hasn't already been downloaded."""
+    """Downloads a file unless that's already been done. Returns whether there's a new file to process."""
     # If we've already downloaded the file, then it's already in the symbol store.
     if source_url in already_downloaded_files:
         _logger.info("Skipping already downloaded file: %r", source_url)
-        return
+        return False
     
     try:
         download_file(source_url, destination_filename)
-        already_downloaded_files.add(source_url)
+        return True
     except urllib.error.HTTPError as err:
         # Don't record 404s. A missing file may still be published later.
         _logger.info("Failed to download: %r (%s)", source_url, err)
+        return False
 
 
 def get_links(url):
@@ -77,7 +86,7 @@ def forget_unstored_versions(files, root, product, store_path):
 
 
 def download_pdbs_for_version(root, version, target_dir, already_downloaded_files):
-    """Downloads the debugging symbols for a given version of Python."""    
+    """Downloads the debugging symbols for a given version of Python. Returns a dict of filename to source url."""
     base_url = urllib.parse.urljoin(root, version + "/")
     if not os.path.exists(target_dir):
         os.makedirs(target_dir)
@@ -112,29 +121,25 @@ def download_pdbs_for_version(root, version, target_dir, already_downloaded_file
     # Checking the listing first avoids thousands of requests that would only 404.
     available = get_links(base_url)
     
+    downloads = {}
     for archive in archives:
         if archive.split("/")[0] not in available:
             continue
         
         source_url = urllib.parse.urljoin(base_url, archive)
         destination_filename = os.path.join(target_dir, archive)
-        try_download_file(source_url, destination_filename, already_downloaded_files)
+        if try_download_file(source_url, destination_filename, already_downloaded_files):
+            downloads[destination_filename] = source_url
+    return downloads
 
 
 def extract_archive(archive_filename):
-    """Unzips zip files and MSIs."""
+    """Unzips zip files and MSIs. Returns whether it succeeded."""
     _logger.info("Extracting: %r...", archive_filename)
     absolute_path = os.path.abspath(archive_filename)
     targetdir = os.path.splitext(absolute_path)[0]
-    subprocess.call(["7z", "x", "-y", absolute_path, "-o" + targetdir])
-
-
-def extract_archives_in_direcory(path):
-    """Recursively extracts all of the zipped/MSI'd files in a provided directory."""
-    for root, subdirs, files in os.walk(path):
-        for file in files:
-            file_path = os.path.join(root, file)
-            extract_archive(file_path)
+    exit_code = subprocess.call(["7z", "x", "-y", absolute_path, "-o" + targetdir])
+    return exit_code in (0, 1) # 7z uses 1 for non-fatal warnings.
 
 
 def store_pdbs_in_directory(pdb_path, store_path, product, version):
@@ -168,9 +173,19 @@ def store_pdbs_in_directory(pdb_path, store_path, product, version):
     
 def fetch_and_store_pdbs_for_version(root, product, version, already_downloaded_files):
     temp_folder = version + "-temp/"
-    download_pdbs_for_version(root, version, temp_folder, already_downloaded_files)
-    extract_archives_in_direcory(temp_folder)
+    downloads = download_pdbs_for_version(root, version, temp_folder, already_downloaded_files)
+    
+    extracted_urls = set()
+    for filename, source_url in downloads.items():
+        if extract_archive(filename):
+            extracted_urls.add(source_url)
+        else:
+            warn(f"Failed to extract {source_url}")
+            # Don't publish truncated symbols.
+            shutil.rmtree(os.path.splitext(filename)[0], ignore_errors=True)
+    
     store_pdbs_in_directory(temp_folder, STORE_FOLDER, product, version)
+    already_downloaded_files.update(extracted_urls)
     shutil.rmtree(temp_folder)
 
 

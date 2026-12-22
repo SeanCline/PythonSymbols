@@ -47,7 +47,8 @@ class PySymSrvTest(unittest.TestCase):
         return site
 
     def download(self, version, downloaded):
-        pysymsrv.download_pdbs_for_version(ROOT, version, os.path.join(self.temp, version), downloaded)
+        downloads = pysymsrv.download_pdbs_for_version(ROOT, version, os.path.join(self.temp, version), downloaded)
+        downloaded.update(downloads.values())
 
     def test_missing_archives_are_retried_once_published(self):
         downloaded = set()
@@ -74,6 +75,34 @@ class PySymSrvTest(unittest.TestCase):
         downloaded = set()
         self.download("3.15.0", downloaded)
         self.assertEqual(downloaded, {ROOT + archive for archive in archives})
+
+    def fetch_and_store(self, version, downloaded, extract):
+        """Runs the whole pipeline for a version. Returns the files that would have been stored."""
+        previous_dir = os.getcwd()
+        os.chdir(self.temp)
+        self.addCleanup(os.chdir, previous_dir)
+        stored = []
+
+        def store(path, *args):
+            stored.extend(file for _, _, files in os.walk(path) for file in files if file.endswith(".pdb"))
+
+        with mock.patch("subprocess.call", extract), mock.patch("pysymsrv.store_pdbs_in_directory", store):
+            pysymsrv.fetch_and_store_pdbs_for_version(ROOT, "CPython", version, downloaded)
+        return stored
+
+    def test_failed_extractions_are_retried_and_not_stored(self):
+        self.serve({"3.15.0/": listing("amd64/"), "3.15.0/amd64/core_pdb.msi": b"msi", "3.15.0/amd64/exe_pdb.msi": b"msi"})
+
+        def extract(args):
+            target = args[-1][len("-o"):]
+            os.makedirs(target)
+            open(os.path.join(target, os.path.basename(target) + ".pdb"), "w").close()
+            return 2 if target.endswith("core_pdb") else 0
+
+        downloaded = set()
+        stored = self.fetch_and_store("3.15.0", downloaded, extract)
+        self.assertEqual(stored, ["exe_pdb.pdb"])
+        self.assertEqual(downloaded, {ROOT + "3.15.0/amd64/exe_pdb.msi"})
 
     def test_unstored_versions_are_forgotten(self):
         store_path = os.path.join(self.temp, "symbols")
