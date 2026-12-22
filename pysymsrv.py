@@ -1,6 +1,6 @@
 """Downloads all Python symbols and checks them into a symbol server."""
 
-import sys, os, datetime, subprocess, logging, shutil, re, urllib.request, urllib.parse, urllib.error, json, time, http.client, ssl
+import sys, os, datetime, struct, subprocess, logging, shutil, re, urllib.request, urllib.parse, urllib.error, json, time, http.client, ssl
 import symstore
 
 _logger = logging.getLogger(__name__)
@@ -190,6 +190,16 @@ def get_symbol_name(pdb_filename):
     return names.pop().decode("utf-8", "replace").split("\\")[-1]
 
 
+def is_complete_cab(filename):
+    """Checks that a compressed file exists and is as long as its header says it should be."""
+    try:
+        with open(filename, "rb") as fp:
+            header = fp.read(12)
+        return header[:4] == b"MSCF" and struct.unpack_from("<I", header, 8)[0] == os.path.getsize(filename)
+    except (OSError, struct.error):
+        return False
+
+
 def store_pdbs_in_directory(pdb_path, store_path, product, version):
     """Recursively adds all of the pdb files in a provided directory to the symbols store."""
     sym_store = symstore.Store(store_path)
@@ -215,6 +225,13 @@ def store_pdbs_in_directory(pdb_path, store_path, product, version):
     
     if num_files_stored > 0:
         sym_store.commit(transaction)
+        
+        # symstore ignores errors from compressing files, but indexes them regardless. Stop before anything
+        # gets published, since the archives would be marked as downloaded and never be retried.
+        for entry in transaction.entries:
+            stored_path = os.path.join(store_path, entry.file_name, entry.file_hash, entry.file_name[:-1] + "_")
+            if not is_complete_cab(stored_path):
+                raise RuntimeError(f"Failed to compress {entry.source_file} to {stored_path}")
 
     
 def fetch_and_store_pdbs_for_version(root, product, version, already_downloaded_files):

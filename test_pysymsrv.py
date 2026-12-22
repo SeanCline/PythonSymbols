@@ -126,6 +126,18 @@ class PySymSrvTest(unittest.TestCase):
         self.assertEqual(indexed, ["_ssl.pdb\\ABC1", "python.pdb\\ABC1"])
         self.assertEqual(stored, ["_ssl.pdb/ABC1/_ssl.pd_", "python.pdb/ABC1/python.pd_"])
 
+    def test_failed_compression_stops_the_run(self):
+        with self.assertRaises(RuntimeError):
+            self.store({"_ssl.pdb": b""}, compress=mock.Mock(side_effect=OSError("disk full")))
+
+    def test_truncated_compression_stops_the_run(self):
+        def truncate(source, destination):
+            with open(destination, "wb") as fp:
+                fp.write(b"MSCF" + bytes(4) + (13).to_bytes(4, "little"))
+
+        with self.assertRaises(RuntimeError):
+            self.store({"_ssl.pdb": b""}, compress=truncate)
+
     def test_failed_extractions_are_retried_and_not_stored(self):
         names = ["core_pdb.msi", "exe_pdb.msi", "lib_pdb.msi"]
         self.serve({"3.15.0/": listing("amd64/"), **{"3.15.0/amd64/" + name: b"msi" for name in names}})
