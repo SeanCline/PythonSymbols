@@ -191,9 +191,8 @@ def store_pdbs_in_directory(pdb_path, store_path, product, version):
             file_path = os.path.join(root, file)
             
             # Add PDB files
-            is_compression_supported = symstore.cab.compress is not None
             if file_path.endswith(".pdb"):
-                entry = transaction.new_entry(file_path, compress=is_compression_supported)
+                entry = transaction.new_entry(file_path, compress=True)
                 transaction.add_entry(entry)
                 num_files_stored += 1
     
@@ -231,6 +230,10 @@ def download_pdbs_at_root(root, product, already_downloaded_files):
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, stream=sys.stdout)
+    
+    # symstore would otherwise fall back to publishing much larger, uncompressed files without a word.
+    if symstore.cab.compress is None:
+        sys.exit("Compression isn't available. On Linux it needs the Python bindings for gcab.")
     
     already_downloaded_files = set(read_downloaded_files_list());
     _logger.info("Files already downloaded: %r", already_downloaded_files)
