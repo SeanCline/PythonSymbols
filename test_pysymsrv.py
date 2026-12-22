@@ -97,13 +97,15 @@ class PySymSrvTest(unittest.TestCase):
         return stored
 
     def test_failed_extractions_are_retried_and_not_stored(self):
-        self.serve({"3.15.0/": listing("amd64/"), "3.15.0/amd64/core_pdb.msi": b"msi", "3.15.0/amd64/exe_pdb.msi": b"msi"})
+        names = ["core_pdb.msi", "exe_pdb.msi", "lib_pdb.msi"]
+        self.serve({"3.15.0/": listing("amd64/"), **{"3.15.0/amd64/" + name: b"msi" for name in names}})
 
         def extract(args):
-            target = args[-1][len("-o"):]
-            os.makedirs(target)
+            target = args[args.index("-C") + 1]
+            if target.endswith("lib_pdb"):
+                return 0 # What msiextract does with an unreadable MSI.
             open(os.path.join(target, os.path.basename(target) + ".pdb"), "w").close()
-            return 2 if target.endswith("core_pdb") else 0
+            return 1 if target.endswith("core_pdb") else 0
 
         downloaded = set()
         stored = self.fetch_and_store("3.15.0", downloaded, extract)
@@ -129,7 +131,7 @@ class PySymSrvTest(unittest.TestCase):
             "3.15.0/amd64/core_pdb.msi": ConnectionResetError("reset"),
             "3.15.0/amd64/exe_pdb.msi": b"msi",
         })
-        with mock.patch("subprocess.call", return_value=0):
+        with mock.patch("pysymsrv.extract_archive", return_value=True):
             pysymsrv.download_pdbs_at_root(ROOT, "CPython", set())
         with open("downloaded.json") as fp:
             self.assertEqual(json.load(fp), [ROOT + "3.15.0/amd64/exe_pdb.msi"])

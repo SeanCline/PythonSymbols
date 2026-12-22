@@ -167,6 +167,14 @@ def extract_archive(archive_filename):
     _logger.info("Extracting: %r...", archive_filename)
     absolute_path = os.path.abspath(archive_filename)
     targetdir = os.path.splitext(absolute_path)[0]
+    if absolute_path.endswith(".msi"):
+        # 7z would name the files after their MSI identifiers, which often differ from their real names.
+        # Debuggers look symbols up by name, so that matters.
+        os.makedirs(targetdir, exist_ok=True)
+        exit_code = subprocess.call(["msiextract", "-C", targetdir, absolute_path])
+        # It also exits with 0 when it can't open the MSI at all.
+        return exit_code == 0 and any(files for _, _, files in os.walk(targetdir))
+    
     exit_code = subprocess.call(["7z", "x", "-y", absolute_path, "-o" + targetdir])
     return exit_code in (0, 1) # 7z uses 1 for non-fatal warnings.
 
@@ -181,13 +189,6 @@ def store_pdbs_in_directory(pdb_path, store_path, product, version):
     for root, subdirs, files in os.walk(pdb_path):
         for file in files:
             file_path = os.path.join(root, file)
-            
-            # Rename the python.pdb to python##.pdb.
-            if "core_pdb" in root and file == "python.pdb":
-                major, minor, *_ = version.split(".")
-                new_file_path = file_path.replace("python.pdb", "python" + major + minor + ".pdb")
-                os.rename(file_path, new_file_path)
-                file_path = new_file_path
             
             # Add PDB files
             is_compression_supported = symstore.cab.compress is not None
