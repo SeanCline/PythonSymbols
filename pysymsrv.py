@@ -180,29 +180,8 @@ def download_pdbs_at_root(root, product, already_downloaded_files):
 
     for version in available_versions:
         fetch_and_store_pdbs_for_version(root, product, version, already_downloaded_files)
-    
-    
-def get_old_stackless_pdb_file_list(root):
-    indexhtml = fetch_page(root)
-    return re.findall(r"<a\s+href=\"(.*?\bpdb.*?\.zip)\"\s*>", indexhtml)
-    
-    
-def fetch_and_store_old_stackless_pdbs(root, already_downloaded_files):
-    archives = get_old_stackless_pdb_file_list(root)
-    
-    for archive in archives:
-        temp_folder = archive + "-temp/"
-        if not os.path.exists(temp_folder):
-            os.makedirs(temp_folder)
-    
-        source_url = urllib.parse.urljoin(root, archive)
-        destination_filename = os.path.join(temp_folder, archive)
-        try_download_file(source_url, destination_filename, already_downloaded_files)
-        extract_archives_in_direcory(temp_folder)
-        store_pdbs_in_directory(temp_folder, STORE_FOLDER, "StacklessPython", archive)
-        shutil.rmtree(temp_folder)
-    
-    
+
+
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, stream=sys.stdout)
     
@@ -213,11 +192,5 @@ if __name__ == "__main__":
     cpython_root = "https://www.python.org/ftp/python/"
     already_downloaded_files = forget_unstored_versions(already_downloaded_files, cpython_root, "CPython", STORE_FOLDER)
     download_pdbs_at_root(cpython_root, "CPython", already_downloaded_files)
-    
-    #Download Stackless Python symbols. (3.5+)
-    download_pdbs_at_root("http://www.stackless.com/binaries/MSI/", "StacklessPython", already_downloaded_files)
-    
-    # Download Stackless Python symbols (Older versions.)
-    fetch_and_store_old_stackless_pdbs("http://www.stackless.com/binaries/", already_downloaded_files)
     
     save_downloaded_files_list(already_downloaded_files)
